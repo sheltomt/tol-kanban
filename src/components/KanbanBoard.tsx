@@ -14,7 +14,7 @@ import type {
   DragEndEvent,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { Plus, X, Search, ArrowRight, ExternalLink } from 'lucide-react';
+import { Plus, X, Search, ExternalLink } from 'lucide-react';
 import type { Board, Column, Task, Priority } from '../types/kanban';
 import { KanbanColumn } from './KanbanColumn';
 import { KanbanCard } from './KanbanCard';
@@ -362,7 +362,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                       </label>
                       <button
                         type="button"
-                        onClick={() => onOpenTaskDetail(task)}
+                        onClick={() => { setActiveColumn(null); onOpenTaskDetail(task); }}
                         className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                       >
                         Open <ExternalLink className="w-3 h-3" />
