@@ -3,6 +3,7 @@ import {
   DndContext,
   DragOverlay,
   closestCorners,
+  pointerWithin,
   KeyboardSensor,
   PointerSensor,
   useSensor,
@@ -88,6 +89,14 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     return false;
   };
 
+  const backlogCollisionDetection = (args: Parameters<typeof closestCorners>[0]) => {
+    const pointerCollisions = pointerWithin(args);
+    const taskCollisions = pointerCollisions.filter(
+      (collision) => !String(collision.id).startsWith('backlog-drop:')
+    );
+    return taskCollisions.length > 0 ? taskCollisions : closestCorners(args);
+  };
+
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -145,7 +154,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       const activeId = active.id as string;
       const overId = over.id as string;
       const draggedTask = board.tasks.find((task) => task.id === activeId);
-      if (!draggedTask) return;
+      if (!draggedTask || overId === activeId) return;
 
       let targetColumnId: string | undefined;
       let targetOrder = 0;
@@ -206,7 +215,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCorners}
+      collisionDetection={showBacklogPage ? backlogCollisionDetection : closestCorners}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
