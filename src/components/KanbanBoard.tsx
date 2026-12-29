@@ -328,6 +328,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         </div>
       </div>
 
+      )}
+
       {/* Expanded column view: full-width, searchable list for backlog and workflow lanes */}
       {activeColumn && (
         <div
