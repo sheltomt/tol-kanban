@@ -14,7 +14,7 @@ import type {
   DragEndEvent,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { Plus } from 'lucide-react';
+import { Plus, X, Search, ArrowRight, ExternalLink } from 'lucide-react';
 import type { Board, Column, Task, Priority } from '../types/kanban';
 import { KanbanColumn } from './KanbanColumn';
 import { KanbanCard } from './KanbanCard';
@@ -58,6 +58,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [isAddingCol, setIsAddingCol] = useState(false);
   const [newColTitle, setNewColTitle] = useState('');
+  const [activeColumn, setActiveColumn] = useState<Column | null>(null);
+  const [columnSearch, setColumnSearch] = useState('');
   const { announce } = useAccessibility();
 
   const handleMoveToNextStage = (taskId: string) => {
@@ -210,6 +212,10 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   column={column}
                   tasks={columnTasks}
                   onOpenTaskDetail={onOpenTaskDetail}
+                  onOpenColumnDetail={(selectedColumn) => {
+                    setActiveColumn(selectedColumn);
+                    setColumnSearch('');
+                  }}
                   onAddTask={onAddTask}
                   onUpdateColumn={onUpdateColumn}
                   onDeleteColumn={onDeleteColumn}
@@ -264,6 +270,122 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Expanded column view: full-width, searchable list for backlog and workflow lanes */}
+      {activeColumn && (
+        <div
+          className="fixed inset-0 z-[100] bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setActiveColumn(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="column-detail-title"
+            className="w-full max-w-5xl max-h-[90vh] flex flex-col bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden"
+          >
+            <header className="flex items-center gap-3 px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-zinc-500">Workflow lane · {board.title}</p>
+                <h2 id="column-detail-title" className="text-lg font-bold text-zinc-900 dark:text-zinc-100 truncate">{activeColumn.title}</h2>
+                <p className="text-xs text-zinc-500">{board.tasks.filter((task) => task.columnId === activeColumn.id).length} tasks in this lane</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveColumn(null)}
+                aria-label="Close task list"
+                className="p-2 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </header>
+
+            <div className="px-5 py-3 border-b border-zinc-100 dark:border-zinc-900">
+              <label className="relative block">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                <input
+                  autoFocus
+                  value={columnSearch}
+                  onChange={(event) => setColumnSearch(event.target.value)}
+                  placeholder="Search this lane by title, description, assignee, or tag..."
+                  className="w-full pl-9 pr-3 py-2.5 text-sm bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </label>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+              {board.tasks
+                .filter((task) => task.columnId === activeColumn.id)
+                .filter((task) => {
+                  const query = columnSearch.trim().toLowerCase();
+                  if (!query) return true;
+                  return task.title.toLowerCase().includes(query)
+                    || task.description?.toLowerCase().includes(query)
+                    || task.assignee?.toLowerCase().includes(query)
+                    || task.tags.some((tag) => tag.toLowerCase().includes(query));
+                })
+                .sort((a, b) => a.order - b.order)
+                .map((task) => (
+                  <article key={task.id} className="group flex flex-col sm:flex-row sm:items-center gap-3 p-3 sm:px-4 mb-2 border border-zinc-200 dark:border-zinc-800 rounded-xl hover:border-blue-300 dark:hover:border-blue-800 transition">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                        <span className={`text-[10px] uppercase font-bold tracking-wide px-2 py-0.5 rounded-full ${
+                          task.priority === 'urgent' ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300'
+                          : task.priority === 'high' ? 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300'
+                          : task.priority === 'medium' ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                          : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400'
+                        }`}>{task.priority}</span>
+                        {task.storyPoints !== undefined && <span className="text-[10px] font-mono text-zinc-500">{task.storyPoints} SP</span>}
+                        {task.assignee && <span className="text-[10px] text-zinc-500">· {task.assignee}</span>}
+                      </div>
+                      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{task.title}</h3>
+                      {task.description && <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{task.description}</p>}
+                      {task.tags.length > 0 && <div className="flex flex-wrap gap-1.5 mt-2">{task.tags.map((tag) => <span key={tag} className="text-[10px] px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400">#{tag}</span>)}</div>}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="text-[10px] text-zinc-500">
+                        Move to
+                        <select
+                          value={task.columnId}
+                          onChange={(event) => {
+                            const target = board.columns.find((column) => column.id === event.target.value);
+                            if (!target) return;
+                            onMoveTask(task.id, target.id, board.tasks.filter((item) => item.columnId === target.id).length);
+                            if (target.id !== activeColumn.id) announce(`Moved ${task.title} to ${target.title}`);
+                          }}
+                          className="block mt-1 max-w-40 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg px-2 py-1.5 text-zinc-800 dark:text-zinc-200"
+                        >
+                          {board.columns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => onOpenTaskDetail(task)}
+                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
+                        Open <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              {board.tasks.filter((task) => task.columnId === activeColumn.id).filter((task) => {
+                const query = columnSearch.trim().toLowerCase();
+                return !query || task.title.toLowerCase().includes(query) || task.description?.toLowerCase().includes(query) || task.assignee?.toLowerCase().includes(query) || task.tags.some((tag) => tag.toLowerCase().includes(query));
+              }).length === 0 && (
+                <div className="py-16 text-center text-sm text-zinc-500">
+                  {columnSearch ? 'No tasks match your search.' : 'This lane is empty.'}
+                </div>
+              )}
+            </div>
+            <footer className="flex items-center justify-between px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950">
+              <span className="text-xs text-zinc-500">Select a task to edit it, or move it directly between lanes.</span>
+              <button type="button" onClick={() => setActiveColumn(null)} className="px-4 py-2 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900">Close</button>
+            </footer>
+          </section>
+        </div>
+      )}
 
       {/* Drag Overlay */}
       <DragOverlay>
