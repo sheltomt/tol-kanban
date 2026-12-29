@@ -9,6 +9,7 @@ interface KanbanColumnProps {
   column: Column;
   tasks: Task[];
   onOpenTaskDetail: (task: Task) => void;
+  onOpenColumnDetail: (column: Column) => void;
   onAddTask: (taskData: {
     columnId: string;
     title: string;
@@ -27,6 +28,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
   column,
   tasks,
   onOpenTaskDetail,
+  onOpenColumnDetail,
   onAddTask,
   onUpdateColumn,
   onDeleteColumn,
@@ -113,13 +115,16 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
                 </button>
               </div>
             ) : (
-              <h2
-                onClick={() => setIsEditingTitle(true)}
-                title="Click to rename"
-                className="text-xs font-bold text-zinc-900 dark:text-zinc-100 tracking-tight truncate cursor-pointer hover:text-blue-600 dark:hover:text-blue-400 transition"
+              <button
+                type="button"
+                onClick={() => onOpenColumnDetail(column)}
+                title={`Open all tasks in ${column.title}`}
+                aria-label={`Open ${column.title} task list, ${tasks.length} tasks`}
+                className="text-left text-xs font-bold text-zinc-900 dark:text-zinc-100 tracking-tight truncate cursor-pointer hover:text-blue-600 dark:hover:text-blue-400 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
               >
                 {column.title}
-              </h2>
+                <span className="ml-1.5 text-[10px] font-normal text-zinc-400">↗</span>
+              </button>
             )}
 
             {/* Counts & Points */}
