@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, GripVertical, ListTodo, Layers3 } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { Board, Column, Task } from '../types/kanban';
