@@ -3,6 +3,7 @@ import {
   DndContext,
   DragOverlay,
   closestCorners,
+  pointerWithin,
   KeyboardSensor,
   PointerSensor,
   useSensor,
@@ -18,6 +19,7 @@ import { Plus, X, Search, ExternalLink } from 'lucide-react';
 import type { Board, Column, Task, Priority } from '../types/kanban';
 import { KanbanColumn } from './KanbanColumn';
 import { KanbanCard } from './KanbanCard';
+import { BacklogPage } from './BacklogPage';
 import { useAccessibility } from '../context/AccessibilityContext';
 
 interface KanbanBoardProps {
@@ -60,6 +62,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [newColTitle, setNewColTitle] = useState('');
   const [activeColumn, setActiveColumn] = useState<Column | null>(null);
   const [columnSearch, setColumnSearch] = useState('');
+  const [showBacklogPage, setShowBacklogPage] = useState(false);
+  const [backlogColumnId, setBacklogColumnId] = useState<string | null>(null);
   const { announce } = useAccessibility();
 
   const handleMoveToNextStage = (taskId: string) => {
@@ -85,6 +89,14 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     return false;
   };
 
+  const backlogCollisionDetection = (args: Parameters<typeof closestCorners>[0]) => {
+    const pointerCollisions = pointerWithin(args);
+    const taskCollisions = pointerCollisions.filter(
+      (collision) => !String(collision.id).startsWith('backlog-drop:')
+    );
+    return taskCollisions.length > 0 ? taskCollisions : closestCorners(args);
+  };
+
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -106,6 +118,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   };
 
   const handleDragOver = (event: DragOverEvent) => {
+    if (showBacklogPage) return;
     const { active, over } = event;
     if (!over) return;
 
@@ -136,6 +149,36 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     const { active, over } = event;
     setActiveTask(null);
     if (!over) return;
+
+    if (showBacklogPage) {
+      const activeId = active.id as string;
+      const overId = over.id as string;
+      const draggedTask = board.tasks.find((task) => task.id === activeId);
+      if (!draggedTask || overId === activeId) return;
+
+      let targetColumnId: string | undefined;
+      let targetOrder = 0;
+      if (overId.startsWith('backlog-drop:')) {
+        targetColumnId = overId.slice('backlog-drop:'.length);
+        targetOrder = board.tasks.filter((task) => task.columnId === targetColumnId && task.id !== activeId).length;
+      } else {
+        const overTask = board.tasks.find((task) => task.id === overId);
+        if (!overTask) return;
+        targetColumnId = overTask.columnId;
+        const targetTasks = board.tasks
+          .filter((task) => task.columnId === targetColumnId && task.id !== activeId)
+          .sort((a, b) => a.order - b.order);
+        const overIndex = targetTasks.findIndex((task) => task.id === overId);
+        targetOrder = overIndex >= 0 ? overIndex : targetTasks.length;
+      }
+
+      if (targetColumnId) {
+        onMoveTask(activeId, targetColumnId, targetOrder);
+        const targetColumn = board.columns.find((column) => column.id === targetColumnId);
+        announce(`Moved ${draggedTask.title} to ${targetColumn?.title || 'backlog'}`);
+      }
+      return;
+    }
 
     const activeId = active.id as string;
     const overId = over.id as string;
@@ -172,11 +215,23 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCorners}
+      collisionDetection={showBacklogPage ? backlogCollisionDetection : closestCorners}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
     >
+      {showBacklogPage && backlogColumnId && board.columns.find((column) => column.id === backlogColumnId) ? (
+        <BacklogPage
+          board={board}
+          backlogColumn={board.columns.find((column) => column.id === backlogColumnId)!}
+          sprintColumn={
+            board.columns.find((column) => /sprint|to.?do/i.test(column.title) && column.id !== backlogColumnId)
+            || board.columns.find((column) => column.id !== backlogColumnId)!
+          }
+          onBack={() => setShowBacklogPage(false)}
+          onOpenTaskDetail={onOpenTaskDetail}
+        />
+      ) : (
       <div
         id="kanban-main"
         tabIndex={-1}
@@ -213,6 +268,17 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   tasks={columnTasks}
                   onOpenTaskDetail={onOpenTaskDetail}
                   onOpenColumnDetail={(selectedColumn) => {
+                    if (selectedColumn.title.toLowerCase().includes('backlog')) {
+                      const sprintColumn = board.columns.find((column) =>
+                        /sprint|to.?do/i.test(column.title) && column.id !== selectedColumn.id
+                      ) || board.columns.find((column) => column.id !== selectedColumn.id);
+                      if (sprintColumn) {
+                        setBacklogColumnId(selectedColumn.id);
+                        setShowBacklogPage(true);
+                        setActiveColumn(null);
+                        return;
+                      }
+                    }
                     setActiveColumn(selectedColumn);
                     setColumnSearch('');
                   }}
@@ -270,6 +336,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           </div>
         </div>
       </div>
+
+      )}
 
       {/* Expanded column view: full-width, searchable list for backlog and workflow lanes */}
       {activeColumn && (
