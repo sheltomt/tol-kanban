@@ -11,15 +11,21 @@ import { AccessibilityMenu } from './components/AccessibilityMenu';
 import { AccessibilityProvider } from './context/AccessibilityContext';
 import { useKanbanStore } from './services/store';
 import { useConvexKanban } from './services/useConvexKanban';
-import type { Task } from './types/kanban';
+import { useWorkspacePortal, type WorkspacePortal } from './services/useWorkspacePortal';
+import { PortalScreen } from './components/PortalScreens';
+import { PortalErrorBoundary } from './components/PortalErrorBoundary';
+import { LinkOfferBanner } from './components/WorkspaceBoardTools';
+import type { Project, Task } from './types/kanban';
 import { exportToMarkdown, exportToCSV } from './utils/parser';
 
 interface KanbanViewProps {
   store: ReturnType<typeof useKanbanStore> | ReturnType<typeof useConvexKanban>;
   isCloud: boolean;
+  /** Present in the cloud app. The local-only app has no workspaces. */
+  portal?: WorkspacePortal;
 }
 
-function KanbanView({ store }: KanbanViewProps) {
+function KanbanView({ store, portal }: KanbanViewProps) {
   const {
     user,
     updateUserProfile,
@@ -44,6 +50,20 @@ function KanbanView({ store }: KanbanViewProps) {
   const [isCollabOpen, setIsCollabOpen] = useState(false);
   const [isA11yOpen, setIsA11yOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+
+  // Confirmation that outlives the control that caused it. Adding a board removes the banner or list row that asked,
+  // so without this the result would be seen (the board appears in the list) but never announced.
+  const [notice, setNotice] = useState('');
+  const linkBoard = portal
+    ? async (projectCode: string) => {
+        const res = await portal.linkBoard(projectCode);
+        if (res.ok) {
+          setNotice(res.alreadyLinked ? 'That board is already in this workspace.' : 'Board added to this workspace.');
+          setTimeout(() => setNotice(''), 6000);
+        }
+        return res;
+      }
+    : undefined;
 
   // Search, Filter & Density Controls
   const [searchQuery, setSearchQuery] = useState('');
@@ -108,6 +128,23 @@ function KanbanView({ store }: KanbanViewProps) {
         onExportMarkdown={handleExportMarkdown}
         onExportCSV={handleExportCSV}
       />
+
+      {/* An open board that is not in the workspace: ask, never add on its own */}
+      {portal?.offerLink && portal.workspace && (
+        <LinkOfferBanner
+          board={portal.offerLink}
+          workspaceTitle={portal.workspace.title}
+          onAdd={() => linkBoard!(portal.offerLink!.collabCode)}
+          onDismiss={portal.dismissLinkOffer}
+        />
+      )}
+      <div
+        role="status"
+        aria-live="polite"
+        className={notice ? 'px-4 py-2 text-xs bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-b border-emerald-200 dark:border-emerald-900' : 'sr-only'}
+      >
+        {notice}
+      </div>
 
       {/* Scrum Velocity & Sprint Metrics Header (Desktop) */}
       <div className="hidden md:block">
@@ -231,6 +268,12 @@ function KanbanView({ store }: KanbanViewProps) {
         onCreateProject={createProject}
         onSelectProject={(id) => setCurrentProjectId(id)}
         onLeaveProject={leaveProject}
+        workspace={portal?.workspace ?? null}
+        savedBoards={portal?.legacyBoards}
+        onLinkBoard={linkBoard}
+        onLeaveWorkspace={portal?.leaveWorkspace}
+        onJoinWorkspace={portal?.joinWorkspace}
+        onCreateWorkspace={portal?.createWorkspace}
       />
 
       {/* Accessibility & Display Controls Modal */}
@@ -242,9 +285,26 @@ function KanbanView({ store }: KanbanViewProps) {
   );
 }
 
+// The board itself. It only mounts once the portal has confirmed that the board exists, so it never has to look for
+// a board or create one.
+function ConvexBoard({ portal, active }: { portal: WorkspacePortal; active: Project }) {
+  const store = useConvexKanban({
+    currentProject: active,
+    projects: portal.projects,
+    selectProject: portal.selectProject,
+    createProject: portal.createProject,
+    joinProjectByCode: portal.openBoardByCode,
+    // Inside a workspace, boards are not removed from the list from here.
+    leaveProject: portal.workspace ? undefined : portal.forgetSavedBoard,
+  });
+  return <KanbanView store={store} isCloud={true} portal={portal} />;
+}
+
 function ConvexApp() {
-  const store = useConvexKanban();
-  return <KanbanView store={store} isCloud={true} />;
+  const portal = useWorkspacePortal();
+  const { view } = portal;
+  if (view.kind !== 'board') return <PortalScreen portal={portal} />;
+  return <ConvexBoard portal={portal} active={view.active} />;
 }
 
 function LocalApp() {
@@ -256,7 +316,13 @@ export function App() {
   const hasConvex = Boolean(import.meta.env.VITE_CONVEX_URL);
   return (
     <AccessibilityProvider>
-      {hasConvex ? <ConvexApp /> : <LocalApp />}
+      {hasConvex ? (
+        <PortalErrorBoundary>
+          <ConvexApp />
+        </PortalErrorBoundary>
+      ) : (
+        <LocalApp />
+      )}
     </AccessibilityProvider>
   );
 }

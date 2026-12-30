@@ -2,13 +2,26 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export default defineSchema({
+  // A workspace groups boards (projects) so independent browsers can find them from one code.
+  // The workspaceCode is a bearer secret: there are no user accounts in this app.
+  workspaces: defineTable({
+    title: v.string(),
+    workspaceCode: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_workspaceCode", ["workspaceCode"]),
+
   projects: defineTable({
     title: v.string(),
     description: v.optional(v.string()),
     collabCode: v.string(),
+    // Optional so every project that exists today stays valid. Linking sets only this field.
+    workspaceId: v.optional(v.id("workspaces")),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_collabCode", ["collabCode"]),
+  })
+    .index("by_collabCode", ["collabCode"])
+    .index("by_workspaceId", ["workspaceId"]),
 
   boards: defineTable({
     projectId: v.id("projects"),
