@@ -11,6 +11,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Project, UserProfile } from '../types/kanban';
+import type { CreateWorkspaceOutcome, JoinWorkspaceResult, LinkOutcome } from '../services/useWorkspacePortal';
+import { AddExistingBoardForm, SavedBoardsList, WorkspaceEntryForms } from './WorkspaceBoardTools';
 
 interface CollabModalProps {
   isOpen: boolean;
@@ -23,6 +25,15 @@ interface CollabModalProps {
   onCreateProject: (title: string, description?: string) => void;
   onSelectProject: (projectId: string) => void;
   onLeaveProject?: (code: string) => void;
+  /** Present when a shared workspace is open. The boards list then comes from the workspace. */
+  workspace?: { title: string; workspaceCode: string } | null;
+  /** Boards saved in this browser from before workspaces, not yet in the workspace. */
+  savedBoards?: Project[];
+  onLinkBoard?: (projectCode: string) => Promise<LinkOutcome>;
+  onLeaveWorkspace?: () => void;
+  /** Present in the cloud app when no workspace is open yet, so a browser that already has boards can start one. */
+  onJoinWorkspace?: (code: string) => Promise<JoinWorkspaceResult>;
+  onCreateWorkspace?: (title: string) => Promise<CreateWorkspaceOutcome>;
 }
 
 export const CollabModal: React.FC<CollabModalProps> = ({
@@ -36,8 +47,15 @@ export const CollabModal: React.FC<CollabModalProps> = ({
   onCreateProject,
   onSelectProject,
   onLeaveProject,
+  workspace,
+  savedBoards,
+  onLinkBoard,
+  onLeaveWorkspace,
+  onJoinWorkspace,
+  onCreateWorkspace,
 }) => {
-  const [activeTab, setActiveTab] = useState<'collab' | 'profile' | 'projects'>('collab');
+  const [activeTab, setActiveTab] = useState<'collab' | 'profile' | 'projects'>(workspace ? 'projects' : 'collab');
+  const [workspaceCopied, setWorkspaceCopied] = useState(false);
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joinError, setJoinError] = useState('');
   const [newProjTitle, setNewProjTitle] = useState('');
@@ -52,6 +70,17 @@ export const CollabModal: React.FC<CollabModalProps> = ({
     navigator.clipboard.writeText(inviteUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleCopyWorkspaceCode = async () => {
+    if (!workspace) return;
+    try {
+      await navigator.clipboard.writeText(workspace.workspaceCode);
+      setWorkspaceCopied(true);
+      setTimeout(() => setWorkspaceCopied(false), 2000);
+    } catch {
+      /* clipboard blocked: the code is shown on screen */
+    }
   };
 
   const handleJoin = (e: React.FormEvent) => {
@@ -210,7 +239,7 @@ export const CollabModal: React.FC<CollabModalProps> = ({
               {/* Join Board */}
               <div className="bg-zinc-50/70 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 space-y-2.5">
                 <h3 className="font-medium text-xs text-zinc-800 dark:text-zinc-200">
-                  Join Team Workspace with Code
+                  Open a Board with Its Code
                 </h3>
                 <form onSubmit={handleJoin} className="flex gap-2">
                   <input
@@ -236,11 +265,56 @@ export const CollabModal: React.FC<CollabModalProps> = ({
 
           {activeTab === 'projects' && (
             <div className="space-y-4">
+              {/* Shared workspace: its name, the code to enter in another browser, and how to leave it */}
+              {workspace && (
+                <section aria-labelledby="workspace-heading" className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3.5 space-y-2">
+                  <h3 id="workspace-heading" className="font-medium text-xs text-zinc-800 dark:text-zinc-200">
+                    Workspace: {workspace.title}
+                  </h3>
+                  <div className="flex items-center justify-between gap-3 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-2.5">
+                    <code aria-label="Workspace code" className="font-mono text-sm font-bold tracking-wider text-zinc-900 dark:text-zinc-100 break-all">
+                      {workspace.workspaceCode}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyWorkspaceCode}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-600 rounded transition shrink-0 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-none"
+                    >
+                      {workspaceCopied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                      <span>{workspaceCopied ? 'Copied' : 'Copy code'}</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Enter this code once in any browser to open all of these boards. Anyone who has it can open them, so share it only with people who should have access.
+                  </p>
+                  {onLeaveWorkspace && (
+                    <button type="button" onClick={onLeaveWorkspace} className="text-[11px] underline text-zinc-600 dark:text-zinc-400 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-none rounded">
+                      Use a different workspace
+                    </button>
+                  )}
+                </section>
+              )}
+
+              {/* No workspace yet: a browser that already has boards can open or start one, then add them */}
+              {!workspace && onJoinWorkspace && onCreateWorkspace && (
+                <section aria-labelledby="start-workspace-heading" className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3.5 space-y-3">
+                  <div className="space-y-1">
+                    <h3 id="start-workspace-heading" className="font-medium text-xs text-zinc-800 dark:text-zinc-200">
+                      Keep your boards together in a shared workspace
+                    </h3>
+                    <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                      A workspace lists all your boards, and any browser can open them by entering its code once. Your boards and cards are not changed.
+                    </p>
+                  </div>
+                  <WorkspaceEntryForms idPrefix="modal-entry" onJoin={onJoinWorkspace} onCreate={onCreateWorkspace} />
+                </section>
+              )}
+
               {/* New Project Form */}
               <form onSubmit={handleCreateNewProject} className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3.5 space-y-2">
                 <h3 className="font-medium text-xs text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
                   <Plus className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-                  Create New Private Board
+                  {workspace ? 'Create a Board in This Workspace' : 'Create New Private Board'}
                 </h3>
                 <div className="flex gap-2">
                   <input
@@ -261,7 +335,7 @@ export const CollabModal: React.FC<CollabModalProps> = ({
 
               {/* Projects List */}
               <div className="space-y-1.5">
-                <span className="block text-zinc-500 text-[11px] font-mono">YOUR SAVED BOARDS</span>
+                <span className="block text-zinc-500 text-[11px] font-mono">{workspace ? 'BOARDS IN THIS WORKSPACE' : 'YOUR SAVED BOARDS'}</span>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {projects.map((proj) => (
                     <div
@@ -284,12 +358,12 @@ export const CollabModal: React.FC<CollabModalProps> = ({
                             {proj.title}
                           </span>
                           {proj.id === currentProject.id && (
-                            <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10 px-1 py-0.2 rounded border border-blue-200 dark:border-blue-500/20">
+                            <span className="text-[10px] font-mono text-blue-800 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10 px-1 py-0.2 rounded border border-blue-200 dark:border-blue-500/20">
                               Active
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 block mt-0.5">
+                        <span className="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 block mt-0.5">
                           {proj.collabCode}
                         </span>
                       </div>
@@ -316,6 +390,14 @@ export const CollabModal: React.FC<CollabModalProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* Bring existing boards into the workspace: the migration path for boards that already exist */}
+              {workspace && onLinkBoard && (
+                <div className="space-y-4">
+                  <SavedBoardsList boards={savedBoards ?? []} onLink={onLinkBoard} />
+                  <AddExistingBoardForm idPrefix="modal" onLink={onLinkBoard} />
+                </div>
+              )}
             </div>
           )}
 

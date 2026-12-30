@@ -1,5 +1,7 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
+import { ConvexError, v } from "convex/values";
+import { findProjectByCode, findWorkspaceByCode, normalizeCode } from "./codes";
 
 // Helper to generate 6-character clean room code like "KAN-839" or "SCRUM-492"
 function generateCollabCode(): string {
@@ -21,17 +23,37 @@ export const createProject = mutation({
     title: v.string(),
     description: v.optional(v.string()),
     customCode: v.optional(v.string()),
+    // When given, the new board is linked to that workspace. An unknown workspace code is rejected, so a
+    // typo cannot leave an orphan board behind.
+    workspaceCode: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const collabCode = args.customCode
-      ? args.customCode.trim().toUpperCase()
-      : generateCollabCode();
+    let workspaceId: Id<"workspaces"> | undefined;
+    if (args.workspaceCode !== undefined) {
+      const ws = await findWorkspaceByCode(ctx, args.workspaceCode);
+      if (!ws) throw new ConvexError({ reason: "invalid_workspace" });
+      workspaceId = ws._id;
+    }
+
+    // Project codes must stay unique: every lookup takes the first match.
+    let collabCode: string;
+    if (args.customCode) {
+      collabCode = normalizeCode(args.customCode);
+      if (await findProjectByCode(ctx, collabCode)) throw new ConvexError({ reason: "code_taken" });
+    } else {
+      collabCode = generateCollabCode();
+      for (let i = 0; i < 10 && (await findProjectByCode(ctx, collabCode)); i++) {
+        collabCode = generateCollabCode();
+      }
+      if (await findProjectByCode(ctx, collabCode)) throw new Error("Could not generate a unique board code. Please try again.");
+    }
     const now = Date.now();
 
     const projectId = await ctx.db.insert("projects", {
       title: args.title,
       description: args.description,
       collabCode,
+      workspaceId,
       createdAt: now,
       updatedAt: now,
     });
@@ -58,12 +80,9 @@ export const createProject = mutation({
   },
 });
 
-export const listProjects = query({
-  args: {},
-  handler: async (ctx) => {
-    return await ctx.db.query("projects").order("desc").take(20);
-  },
-});
+// A public `listProjects` query used to live here. It returned the 20 newest projects, collaboration codes
+// included, to any caller, which defeats the bearer-code model. Boards are now listed only through
+// workspaces.listWorkspaceProjects, which needs a valid workspace code. Nothing in this repo called it.
 
 export const getProjectByCollabCode = query({
   args: {

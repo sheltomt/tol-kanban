@@ -6,8 +6,6 @@ import type { Board, Column, Task, Project, UserProfile, Priority } from '../typ
 import { cleanMarkdownText, cleanMarkdownDescription } from '../utils/parser';
 
 const STORAGE_KEY_USER = 'mykanban_user_profile';
-const STORAGE_KEY_CODE = 'mykanban_active_collab_code';
-const STORAGE_KEY_SAVED_CODES = 'mykanban_saved_room_codes';
 
 const defaultUser: UserProfile = {
   id: 'user-' + Math.random().toString(36).substring(2, 8),
@@ -16,43 +14,21 @@ const defaultUser: UserProfile = {
   initials: 'AD',
 };
 
-function getInitialRoomCode(): string {
-  if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
-    const urlCode = params.get('room') || params.get('code');
-    if (urlCode) {
-      const formatted = urlCode.trim().toUpperCase();
-      localStorage.setItem(STORAGE_KEY_CODE, formatted);
-      return formatted;
-    }
-  }
-  const saved = localStorage.getItem(STORAGE_KEY_CODE);
-  if (saved) return saved;
-  // If first time visit with no code, generate a unique private code prefix
-  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const nums = "23456789";
-  let code = "PRV-";
-  for (let i = 0; i < 3; i++) code += letters.charAt(Math.floor(Math.random() * letters.length));
-  for (let i = 0; i < 3; i++) code += nums.charAt(Math.floor(Math.random() * nums.length));
-  localStorage.setItem(STORAGE_KEY_CODE, code);
-  return code;
+/**
+ * What the board hook needs from the workspace portal (useWorkspacePortal). By the time this hook runs, the portal
+ * has already confirmed that `currentProject` exists, so this hook never looks for a board and never creates one.
+ */
+export interface BoardPortal {
+  currentProject: Project;
+  projects: Project[];
+  selectProject: (projectId: string) => void;
+  createProject: (title: string, description?: string) => Promise<unknown>;
+  joinProjectByCode: (code: string) => boolean;
+  /** Only given outside a workspace, where "remove from my saved boards" still means something. */
+  leaveProject?: (collabCode: string) => void;
 }
 
-function getSavedCodes(active: string): string[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_SAVED_CODES);
-    const list: string[] = raw ? JSON.parse(raw) : [];
-    if (!list.includes(active)) list.push(active);
-    return list;
-  } catch {
-    return [active];
-  }
-}
-
-export function useConvexKanban() {
-  const [activeCode, setActiveCode] = useState<string>(() => getInitialRoomCode());
-  const [savedCodes, setSavedCodes] = useState<string[]>(() => getSavedCodes(activeCode));
-
+export function useConvexKanban(portal: BoardPortal) {
   const [user, setUser] = useState<UserProfile>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_USER);
@@ -62,9 +38,7 @@ export function useConvexKanban() {
     }
   });
 
-  // Convex Queries: Only query current room and user's saved private rooms
-  const projectData = useQuery(api.projects.getProjectByCollabCode, { collabCode: activeCode });
-  const userProjects = useQuery(api.projects.getProjectsByCodes, { codes: savedCodes });
+  const projectData = useQuery(api.projects.getProjectByCollabCode, { collabCode: portal.currentProject.collabCode });
   const boardId = projectData?.board?._id;
 
   const rawBoardData = useQuery(
@@ -73,7 +47,6 @@ export function useConvexKanban() {
   );
 
   // Convex Mutations
-  const createProjectMutation = useMutation(api.projects.createProject);
   const addTaskMutation = useMutation(api.tasks.addTask);
   const updateTaskMutation = useMutation(api.tasks.updateTask);
   const moveTaskMutation = useMutation(api.tasks.moveTask);
@@ -82,29 +55,6 @@ export function useConvexKanban() {
   const updateColumnMutation = useMutation(api.boards.updateColumn);
   const deleteColumnMutation = useMutation(api.boards.deleteColumn);
   const importBoardMutation = useMutation(api.boards.importBoardData);
-
-  // Auto-provision private workspace if projectData === null (e.g. brand new unique code)
-  const [isProvisioning, setIsProvisioning] = useState(false);
-  useState(() => {
-    // initial
-  });
-
-  useMemo(() => {
-    if (projectData === null && !isProvisioning) {
-      setIsProvisioning(true);
-      createProjectMutation({
-        title: 'My Workspace',
-        customCode: activeCode,
-      }).then((res) => {
-        setIsProvisioning(false);
-        const updated = Array.from(new Set([...savedCodes, res.collabCode]));
-        setSavedCodes(updated);
-        localStorage.setItem(STORAGE_KEY_SAVED_CODES, JSON.stringify(updated));
-      }).catch(() => {
-        setIsProvisioning(false);
-      });
-    }
-  }, [projectData, activeCode, isProvisioning, createProjectMutation, savedCodes]);
 
   // User Profile
   const updateUserProfile = useCallback((patch: Partial<UserProfile>) => {
@@ -121,7 +71,7 @@ export function useConvexKanban() {
       return {
         id: 'loading-board',
         projectId: 'loading-proj',
-        title: projectData?.project?.title || 'Loading Board...',
+        title: projectData?.project?.title || portal.currentProject.title || 'Loading Board...',
         columns: [],
         tasks: [],
         createdAt: Date.now(),
@@ -160,65 +110,7 @@ export function useConvexKanban() {
       createdAt: rawBoardData.board.createdAt,
       updatedAt: rawBoardData.board.updatedAt,
     };
-  }, [rawBoardData, projectData]);
-
-  const currentProject: Project = useMemo(() => {
-    return {
-      id: projectData?.project?._id || 'proj-active',
-      title: projectData?.project?.title || 'Private Workspace',
-      collabCode: projectData?.project?.collabCode || activeCode,
-      createdAt: projectData?.project?.createdAt || Date.now(),
-      updatedAt: projectData?.project?.updatedAt || Date.now(),
-    };
-  }, [projectData, activeCode]);
-
-  const projects: Project[] = useMemo(() => {
-    if (!userProjects || userProjects.length === 0) {
-      return [currentProject];
-    }
-    return userProjects.map((p) => ({
-      id: p._id,
-      title: p.title,
-      collabCode: p.collabCode,
-      createdAt: p.createdAt,
-      updatedAt: p.updatedAt,
-    }));
-  }, [userProjects, currentProject]);
-
-  // Switch to project by ID
-  const setCurrentProjectId = useCallback((projectId: string) => {
-    const target = userProjects?.find((p) => p._id === projectId);
-    if (target) {
-      setActiveCode(target.collabCode);
-      localStorage.setItem(STORAGE_KEY_CODE, target.collabCode);
-      const updated = Array.from(new Set([...savedCodes, target.collabCode]));
-      setSavedCodes(updated);
-      localStorage.setItem(STORAGE_KEY_SAVED_CODES, JSON.stringify(updated));
-    }
-  }, [userProjects, savedCodes]);
-
-  // Create Project
-  const createProject = useCallback(async (title: string, description?: string) => {
-    const result = await createProjectMutation({ title, description });
-    setActiveCode(result.collabCode);
-    localStorage.setItem(STORAGE_KEY_CODE, result.collabCode);
-    const updated = Array.from(new Set([...savedCodes, result.collabCode]));
-    setSavedCodes(updated);
-    localStorage.setItem(STORAGE_KEY_SAVED_CODES, JSON.stringify(updated));
-  }, [createProjectMutation, savedCodes]);
-
-  // Join Project by Code
-  const joinProjectByCode = useCallback((code: string) => {
-    const formatted = code.trim().toUpperCase();
-    setActiveCode(formatted);
-    localStorage.setItem(STORAGE_KEY_CODE, formatted);
-    const updated = Array.from(new Set([...savedCodes, formatted]));
-    setSavedCodes(updated);
-    localStorage.setItem(STORAGE_KEY_SAVED_CODES, JSON.stringify(updated));
-    return true;
-  }, [savedCodes]);
-
-
+  }, [rawBoardData, projectData, portal.currentProject.title]);
 
   // Add Task
   const addTask = useCallback(async (taskData: {
@@ -317,27 +209,16 @@ export function useConvexKanban() {
     });
   }, [boardId, importBoardMutation]);
 
-  // Leave Project (remove from saved list)
-  const leaveProject = useCallback((collabCode: string) => {
-    const updated = savedCodes.filter((c) => c !== collabCode);
-    setSavedCodes(updated);
-    localStorage.setItem(STORAGE_KEY_SAVED_CODES, JSON.stringify(updated));
-    if (activeCode === collabCode && updated.length > 0) {
-      setActiveCode(updated[0]);
-      localStorage.setItem(STORAGE_KEY_CODE, updated[0]);
-    }
-  }, [savedCodes, activeCode]);
-
   return {
     user,
     updateUserProfile,
-    projects,
-    currentProject,
-    currentProjectId: currentProject.id,
-    setCurrentProjectId,
-    createProject,
-    joinProjectByCode,
-    leaveProject,
+    projects: portal.projects,
+    currentProject: portal.currentProject,
+    currentProjectId: portal.currentProject.id,
+    setCurrentProjectId: portal.selectProject,
+    createProject: portal.createProject,
+    joinProjectByCode: portal.joinProjectByCode,
+    leaveProject: portal.leaveProject,
     board,
     addTask,
     updateTask,
@@ -349,4 +230,3 @@ export function useConvexKanban() {
     importParsedData,
   };
 }
-
